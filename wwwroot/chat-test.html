@@ -1,0 +1,173 @@
+﻿<!doctype html>
+<html>
+<head>
+    <meta charset="utf-8" />
+    <title>Chat Test</title>
+    <style>
+        body {
+            font-family: sans-serif;
+            max-width: 900px;
+            margin: 20px auto;
+        }
+
+        input, button {
+            padding: 8px;
+            margin: 4px 0;
+            width: 100%;
+        }
+
+        .row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 16px;
+        }
+
+        #log {
+            border: 1px solid #ccc;
+            padding: 10px;
+            height: 320px;
+            overflow: auto;
+            white-space: pre-wrap;
+        }
+
+        .small {
+            font-size: 12px;
+            color: #555;
+        }
+    </style>
+</head>
+<body>
+    <h2>SignalR Chat Test</h2>
+
+    <div class="row">
+        <div>
+            <h3>Login</h3>
+            <input id="baseUrl" value="https://localhost:7163" placeholder="Base URL (https://localhost:7163)" />
+            <input id="username" placeholder="Username" />
+            <input id="password" placeholder="Password" type="password" />
+            <button id="loginBtn">Login</button>
+            <div class="small">Token: <span id="tokenState">none</span></div>
+        </div>
+
+        <div>
+            <h3>Hub</h3>
+            <button id="connectBtn">Connect</button>
+            <button id="disconnectBtn">Disconnect</button>
+            <div class="small">Status: <span id="connState">disconnected</span></div>
+        </div>
+    </div>
+
+    <h3>Send</h3>
+    <input id="receiverId" placeholder="ReceiverId (int)" />
+    <input id="message" placeholder="Message" />
+    <button id="sendBtn">SendMessage(receiverId, content)</button>
+
+    <h3>Log</h3>
+    <div id="log"></div>
+
+    <script src="https://cdn.jsdelivr.net/npm/@microsoft/signalr@8.0.7/dist/browser/signalr.min.js"></script>
+    <script>
+        let accessToken = null;
+        let connection = null;
+
+        const logEl = document.getElementById("log");
+        const log = (msg) => {
+            const line = document.createElement("div");
+            line.textContent = msg;
+            logEl.appendChild(line);
+            logEl.scrollTop = logEl.scrollHeight;
+        };
+
+        document.getElementById("loginBtn").onclick = async () => {
+            const baseUrl = document.getElementById("baseUrl").value.trim();
+            const userName = document.getElementById("username").value.trim();
+            const password = document.getElementById("password").value;
+
+            const res = await fetch(`${baseUrl}/api/auth/login`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ userName, password })
+            });
+
+            if (!res.ok) {
+                log(`Login failed: ${res.status}`);
+                return;
+            }
+
+            const data = await res.json();
+
+            // IMPORTANT: adjust this if your JSON property name differs
+            accessToken = data.accessToken || data.token || data.access_token;
+
+            document.getElementById("tokenState").textContent = accessToken ? "set" : "none";
+            log("Login OK. Access token stored.");
+        };
+
+        document.getElementById("connectBtn").onclick = async () => {
+            if (!accessToken) { log("Login first."); return; }
+
+            const baseUrl = document.getElementById("baseUrl").value.trim();
+
+            connection = new signalR.HubConnectionBuilder()
+                .withUrl(`${baseUrl}/hubs/chat`, {
+                    accessTokenFactory: () => accessToken
+                })
+                .withAutomaticReconnect()
+                .build();
+
+            connection.on("ReceiveMessage", (msg) => {
+
+                const time = new Date(msg.sentAtUtc).toLocaleTimeString();
+
+                log(`[${time}] ${msg.senderName} → ${msg.receiverName}: ${msg.content}`);
+
+            });
+
+            connection.onreconnecting(() => {
+                document.getElementById("connState").textContent = "reconnecting";
+                log("Reconnecting...");
+            });
+
+            connection.onreconnected(() => {
+                document.getElementById("connState").textContent = "connected";
+                log("Reconnected.");
+            });
+
+            connection.onclose(() => {
+                document.getElementById("connState").textContent = "disconnected";
+                log("Disconnected.");
+            });
+
+            try {
+                await connection.start();
+                document.getElementById("connState").textContent = "connected";
+                log("Connected to /hubs/chat.");
+            } catch (e) {
+                log(`Connect failed: ${e}`);
+            }
+        };
+
+        document.getElementById("disconnectBtn").onclick = async () => {
+            if (connection) {
+                await connection.stop();
+                connection = null;
+            }
+        };
+
+        document.getElementById("sendBtn").onclick = async () => {
+            if (!connection) { log("Connect first."); return; }
+
+            const receiverId = parseInt(document.getElementById("receiverId").value, 10);
+            const content = document.getElementById("message").value;
+
+            if (!Number.isInteger(receiverId)) { log("ReceiverId must be an int."); return; }
+
+            try {
+                await connection.invoke("SendMessage", receiverId, content);
+            } catch (e) {
+                log(`Send failed: ${e}`);
+            }
+        };
+    </script>
+</body>
+</html>
